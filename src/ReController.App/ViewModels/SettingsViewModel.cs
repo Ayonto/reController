@@ -230,7 +230,7 @@ public static class AppInfo
     public static string Version { get; } =
         typeof(AppInfo).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion.Split('+')[0]
-        ?? typeof(AppInfo).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+        ?? typeof(AppInfo).Assembly.GetName().Version?.ToString(3) ?? "1.2.0";
 
     /// <summary>Set this to the public repository URL once the project is published.</summary>
     public const string RepositoryUrl = "";

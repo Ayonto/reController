@@ -2,7 +2,7 @@
 ; Build:  iscc /DAppVersion=1.2.3 installer\reController.iss   (after `dotnet publish -p:PublishProfile=win-x64`)
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.2.0"
 #endif
 
 #define AppName "reController"

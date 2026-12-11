@@ -61,21 +61,27 @@ internal sealed class KeyboardMouseSink : IDisposable
         _remX = _remY = 0;
     }
 
-    private void AddKey(ushort vk, bool up)
+    private void AddKey(ushort vk, bool up) =>
+        _batch.Add(new NativeInput { Type = InputKeyboard, Data = new InputUnion { Keyboard = CreateKeyInput(vk, up) } });
+
+    internal static KeyboardInput CreateKeyInput(ushort vk, bool up)
     {
         uint sc = MapVirtualKey(vk, MapVkToVscEx);
         var ki = new KeyboardInput { ExtraInfo = Signature };
         if (sc != 0 && !IsVkOnly(vk))
         {
             ki.ScanCode = (ushort)(sc & 0xFF);
-            ki.Flags = KeyEventScanCode | ((sc & 0xFF00) is 0xE000 or 0xE100 ? KeyEventExtendedKey : 0);
+            // MapVirtualKey can return the unprefixed keypad scan code for VK_LEFT through VK_DOWN.
+            bool isArrow = vk is >= 0x25 and <= 0x28;
+            bool isExtended = isArrow || (sc & 0xFF00) is 0xE000 or 0xE100;
+            ki.Flags = KeyEventScanCode | (isExtended ? KeyEventExtendedKey : 0);
         }
         else
         {
             ki.VirtualKey = vk;
         }
         if (up) ki.Flags |= KeyEventKeyUp;
-        _batch.Add(new NativeInput { Type = InputKeyboard, Data = new InputUnion { Keyboard = ki } });
+        return ki;
     }
 
     /// <summary>Media / browser keys have no useful scan code mapping and must be sent by virtual key.</summary>

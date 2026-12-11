@@ -1,6 +1,7 @@
 using ReController.Core.Input;
 using ReController.Platform.Windows.Input;
 using ReController.Platform.Windows.Native;
+using ReController.Platform.Windows.Output;
 using ReController.Platform.Windows.Services;
 
 namespace ReController.Platform.Tests;
@@ -79,6 +80,29 @@ public class XInputConversionTests
         Assert.Equal(1f, s.LeftTrigger);
         Assert.Equal(-1f, s.LeftX);
         Assert.Equal(1f, s.LeftY);
+    }
+}
+
+public class KeyboardOutputTests
+{
+    [Theory]
+    [InlineData(0x25, 0x64, 0x4B)] // Left / NumPad 4
+    [InlineData(0x26, 0x68, 0x48)] // Up / NumPad 8
+    [InlineData(0x27, 0x66, 0x4D)] // Right / NumPad 6
+    [InlineData(0x28, 0x62, 0x50)] // Down / NumPad 2
+    public void Arrows_and_keypad_digits_stay_distinct_on_press_and_release(ushort arrow, ushort digit, ushort scanCode)
+    {
+        foreach (bool up in new[] { false, true })
+        {
+            uint flags = Win32.KeyEventScanCode | (up ? Win32.KeyEventKeyUp : 0);
+            var arrowInput = KeyboardMouseSink.CreateKeyInput(arrow, up);
+            var digitInput = KeyboardMouseSink.CreateKeyInput(digit, up);
+
+            Assert.Equal(scanCode, arrowInput.ScanCode);
+            Assert.Equal(scanCode, digitInput.ScanCode);
+            Assert.Equal(flags | Win32.KeyEventExtendedKey, arrowInput.Flags);
+            Assert.Equal(flags, digitInput.Flags);
+        }
     }
 }
 

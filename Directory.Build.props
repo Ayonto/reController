@@ -13,7 +13,7 @@
     <Company>reController contributors</Company>
     <Authors>reController contributors</Authors>
     <Copyright>Copyright (c) reController contributors</Copyright>
-    <VersionPrefix>1.0.0</VersionPrefix>
+    <VersionPrefix>1.2.0</VersionPrefix>
     <RepositoryType>git</RepositoryType>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
 
