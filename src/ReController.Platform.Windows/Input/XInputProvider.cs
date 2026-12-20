@@ -6,7 +6,7 @@ using static ReController.Platform.Windows.Native.XInputNative;
 namespace ReController.Platform.Windows.Input;
 
 /// <summary>Reads Xbox (and other XInput) controllers. Virtual pads created by reController are excluded.</summary>
-internal sealed class XInputProvider(Func<int, bool> isVirtualSlot) : IInputProvider
+internal sealed class XInputProvider(Func<int, bool> isExcludedSlot) : IInputProvider
 {
     private const int StableTicksRequired = 2;
 
@@ -18,6 +18,7 @@ internal sealed class XInputProvider(Func<int, bool> isVirtualSlot) : IInputProv
 
     public string Name => "XInput";
     public bool IsAvailable { get; private set; }
+    public int KnownSlots { get; private set; }
 
     public static string KeyFor(int slot) => $"xinput:{slot}";
 
@@ -56,11 +57,12 @@ internal sealed class XInputProvider(Func<int, bool> isVirtualSlot) : IInputProv
     public void Enumerate(List<PhysicalDeviceInfo> into)
     {
         if (!IsAvailable) return;
+        KnownSlots = 0;
         for (int slot = 0; slot < MaxControllers; slot++)
         {
-            bool present = !isVirtualSlot(slot) && GetState(slot, out _) == ErrorSuccess;
-            // Debounce: a slot must be seen on consecutive scans before it is reported. This avoids briefly
-            // reporting our own freshly plugged virtual pad before ViGEm tells us its user index.
+            bool present = !isExcludedSlot(slot) && GetState(slot, out _) == ErrorSuccess;
+            if (present) KnownSlots |= 1 << slot;
+            // Debounce hot-plugged devices before creating a session.
             _stableCount[slot] = present ? Math.Min(_stableCount[slot] + 1, StableTicksRequired) : 0;
             _connected[slot] = _stableCount[slot] >= StableTicksRequired;
             if (!_connected[slot]) continue;

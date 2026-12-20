@@ -37,6 +37,7 @@ public sealed class RemapService : IDisposable
     private readonly ConcurrentDictionary<string, LiveBox> _live = new(StringComparer.Ordinal);
     private readonly List<IInputProvider> _providers = [];
     private readonly VirtualPadHost _vigem = new();
+    private readonly XInputProvider _xinput;
     private readonly KeyboardMouseSink _kbm = new();
     private readonly OutputFrame _merged = new();
     private readonly Thread _thread;
@@ -50,6 +51,7 @@ public sealed class RemapService : IDisposable
 
     public RemapService()
     {
+        _xinput = new XInputProvider(_vigem.IsExcludedSlot);
         _thread = new Thread(Run) { Name = "reController engine", IsBackground = true, Priority = ThreadPriority.Highest };
     }
 
@@ -161,7 +163,7 @@ public sealed class RemapService : IDisposable
         IntPtr mmcss = IntPtr.Zero;
         try { mmcss = AvSetMmThreadCharacteristics("Games", ref taskIndex); } catch (DllNotFoundException) { }
 
-        _providers.Add(new XInputProvider(_vigem.IsVirtualUserIndex));
+        _providers.Add(_xinput);
         _providers.Add(new SdlInputProvider());
         foreach (var p in _providers)
         {
@@ -267,13 +269,7 @@ public sealed class RemapService : IDisposable
 
             if (engine.Config.Output == VirtualOutput.Xbox360)
             {
-                if (s.Virtual is null && now >= s.RetryVirtualAt)
-                {
-                    s.Virtual = TryCreateVirtual(s);
-                    if (s.Virtual is null) s.RetryVirtualAt = now + 5;
-                    PublishDevices();
-                }
-                s.Virtual?.Submit(output);
+                UpdateVirtual(s, output, now);
             }
             else if (s.Virtual is not null)
             {
@@ -293,32 +289,47 @@ public sealed class RemapService : IDisposable
             s.DisposeVirtual();
             PublishDevices();
         }
-        else
+        else if (s.Virtual is { UserIndex: >= 0 })
         {
-            s.Virtual?.Submit(default); // controller dropped out: neutralise but keep the pad plugged
+            UpdateVirtual(s, default, now); // controller dropped out: neutralise but keep the pad plugged
         }
 
         // Updated in place (no per-tick allocation); the UI copies it under the same uncontended lock.
         lock (s.Live) s.Live.State = new LiveState(raw, output, layer, s.ActiveSlot, remapping, connected);
     }
 
-    private VirtualXbox360? TryCreateVirtual(Session s)
+    private void UpdateVirtual(Session s, in GamepadState output, double now)
     {
+        if (now < s.RetryVirtualAt) return;
         try
         {
-            var pad = _vigem.CreateXbox360((large, small) =>
+            if (s.Virtual is null)
             {
-                if (s.ActiveEngine?.Config.ForwardRumble == true) s.Provider.SetRumble(s.Info.Key, large / 255f, small / 255f);
-            });
-            if (pad is null) Report(_vigem.StatusDetail ?? "Virtual controller driver unavailable.");
-            else _lastProblem = null;
-            return pad;
+                if (_vigem.Identifying) return;
+                s.Virtual = _vigem.CreateXbox360(_xinput.KnownSlots, s.ForwardRumble);
+                if (s.Virtual is null)
+                {
+                    Report(_vigem.StatusDetail ?? "Virtual controller driver unavailable.");
+                    s.RetryVirtualAt = now + 5;
+                    return;
+                }
+            }
+            if (s.Virtual.UserIndex < 0)
+            {
+                if (!s.Virtual.TryFinishConnection()) return;
+                _lastProblem = null;
+                PublishDevices();
+            }
+            s.Virtual.Submit(output);
         }
         catch (Exception ex)
         {
-            _log.Error(ex, "Could not create virtual controller for {Device}", s.Info.Name);
-            Report($"Could not create a virtual controller: {ex.Message}");
-            return null;
+            bool wasActive = s.Virtual is { UserIndex: >= 0 };
+            s.DisposeVirtual();
+            s.RetryVirtualAt = now + 5;
+            if (wasActive) PublishDevices();
+            _log.Error(ex, "Virtual controller failed for {Device}", s.Info.Name);
+            Report($"Virtual controller unavailable: {ex.Message}");
         }
     }
 
@@ -336,7 +347,16 @@ public sealed class RemapService : IDisposable
         bool changed = false;
         foreach (var info in found)
         {
-            if (_sessions.ContainsKey(info.Key)) continue;
+            if (_sessions.TryGetValue(info.Key, out var existing))
+            {
+                // A driver restart can remove an output while its source is still connected.
+                if (existing.Virtual is { SlotDisconnected: true })
+                {
+                    existing.DisposeVirtual();
+                    changed = true;
+                }
+                continue;
+            }
             var provider = _providers.First(p => p.Name == info.Provider);
             var s = new Session(info, provider);
             if (_assignments.TryGetValue(info.Key, out var slots)) s.Rebuild(slots, ActiveSlotFor(info.Key));
@@ -359,7 +379,7 @@ public sealed class RemapService : IDisposable
     private void PublishDevices()
     {
         var list = _sessions.Values
-            .Select(s => new DeviceSnapshot(s.Info, s.ActiveSlot, s.Virtual is not null, s.Virtual?.UserIndex ?? -1))
+            .Select(s => new DeviceSnapshot(s.Info, s.ActiveSlot, s.Virtual is { UserIndex: >= 0 }, s.Virtual?.UserIndex ?? -1))
             .OrderBy(d => d.Info.Key, StringComparer.Ordinal)
             .ToList();
         Volatile.Write(ref _devices, list);
@@ -393,6 +413,12 @@ public sealed class RemapService : IDisposable
         public LiveBox Live { get; } = new();
 
         public MappingEngine? ActiveEngine => Engines[ActiveSlot];
+
+        public void ForwardRumble(byte large, byte small)
+        {
+            if (ActiveEngine?.Config.ForwardRumble == true)
+                Provider.SetRumble(Info.Key, large / 255f, small / 255f);
+        }
 
         public void Rebuild(MappingConfig?[] slots, int active)
         {

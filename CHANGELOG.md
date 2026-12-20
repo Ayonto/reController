@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] - 2026-12-20
+
+### Fixed
+
+- Switching to virtual Xbox 360 output could make a connected controller repeatedly disappear when ViGEm reported an occupied XInput slot.
+- The self-test now verifies the virtual controller's XInput slot and checks that its buttons, triggers and sticks return to neutral after remapping.
+
 ## [1.2.0] - 2026-12-11
 
 ### Fixed

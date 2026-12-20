@@ -27,7 +27,8 @@ public static class Diagnostics
         };
 
         // XInput
-        var xinput = new XInputProvider(_ => false);
+        using var host = new VirtualPadHost();
+        var xinput = new XInputProvider(host.IsExcludedSlot);
         try
         {
             xinput.Initialize();
@@ -72,23 +73,26 @@ public static class Diagnostics
             hidhide.Installed ? $"installed {hidhide.Version}; CLI: {HidHideClient.FindCli() ?? "not found"}" : "not installed (recommended)", Critical: false));
 
         // Virtual pad round trip through the mapping engine.
-        using var host = new VirtualPadHost();
-        if (!host.EnsureClient())
-        {
-            results.Add(new("Virtual controller", false, host.StatusDetail ?? "ViGEmBus unavailable"));
-            return results;
-        }
-
         VirtualXbox360? pad = null;
         try
         {
-            pad = host.CreateXbox360((_, _) => { });
-            if (pad is null || pad.UserIndex < 0)
+            int inputSlots = xinput.KnownSlots;
+            pad = host.CreateXbox360(inputSlots, (_, _) => { });
+            if (pad is null)
             {
-                results.Add(new("Virtual controller", false, "plugged in but no XInput slot was reported"));
+                results.Add(new("Virtual controller", false, host.StatusDetail ?? "ViGEmBus unavailable"));
                 return results;
             }
-            results.Add(new("Virtual controller", true, $"plugged in as XInput slot {pad.UserIndex + 1}"));
+            while (!pad.TryFinishConnection()) Thread.Sleep(10);
+            results.Add(new("Virtual controller", true, $"verified in XInput slot {pad.UserIndex + 1}"));
+
+            // Exercise the same filter that runs on the next device scan in RemapService.
+            xinput.Enumerate([]);
+            bool isolated = (xinput.KnownSlots & inputSlots) == inputSlots &&
+                            (xinput.KnownSlots & (1 << pad.UserIndex)) == 0;
+            results.Add(new("XInput device isolation", isolated, isolated
+                ? "existing inputs retained, virtual output excluded"
+                : "an existing input disappeared or the virtual output was detected as an input"));
 
             // Physical "RB" remapped to "A" + a right-trigger pull, as a user would configure it.
             var config = MappingConfig.CreateDefault("selftest");
@@ -98,17 +102,21 @@ public static class Diagnostics
             engine.Process(new GamepadState { Buttons = GamepadButtons.RightBumper, LeftX = 0.5f, RightTrigger = 1f }, 0, frame);
             pad.Submit(frame.Pad);
 
-            bool ok = WaitFor(pad.UserIndex, s => (s.Gamepad.Buttons & XInputNative.A) != 0
-                                                  && (s.Gamepad.Buttons & XInputNative.RightShoulder) == 0
-                                                  && s.Gamepad.RightTrigger > 250
-                                                  && s.Gamepad.ThumbLX > 12000, out var seen);
+            bool ok = WaitFor(pad.UserIndex, IsRemapped, out var seen);
             results.Add(new("Remap round trip (RB -> A)", ok,
                 $"read back buttons=0x{seen.Gamepad.Buttons:X4} RT={seen.Gamepad.RightTrigger} LX={seen.Gamepad.ThumbLX}"));
 
             engine.Process(default, 0.01, frame);
             pad.Submit(frame.Pad);
-            bool released = WaitFor(pad.UserIndex, s => s.Gamepad.Buttons == 0 && s.Gamepad.RightTrigger == 0, out _);
-            results.Add(new("Release round trip", released, released ? "all inputs released" : "virtual pad did not return to neutral"));
+            if (ok)
+            {
+                bool released = WaitFor(pad.UserIndex, IsNeutral, out _);
+                results.Add(new("Release round trip", released, released ? "all inputs released" : "virtual pad did not return to neutral"));
+            }
+            else
+            {
+                results.Add(new("Release round trip", false, "cannot verify release without observing the mapped press"));
+            }
         }
         catch (Exception ex)
         {
@@ -133,6 +141,12 @@ public static class Diagnostics
         }
         return sb.ToString();
     }
+
+    internal static bool IsRemapped(XInputNative.XInputState state) =>
+        state.Gamepad is { Buttons: XInputNative.A, RightTrigger: 255, ThumbLX: > 12000 };
+
+    internal static bool IsNeutral(XInputNative.XInputState state) =>
+        state.Gamepad is { Buttons: 0, LeftTrigger: 0, RightTrigger: 0, ThumbLX: 0, ThumbLY: 0, ThumbRX: 0, ThumbRY: 0 };
 
     private static bool WaitFor(int slot, Func<XInputNative.XInputState, bool> predicate, out XInputNative.XInputState last)
     {
